@@ -1,4 +1,8 @@
 # chippy
-Chip8 emulator written in python using pygame and numpy!
+Chip8 emulator written in python using pygame
 
-winsound for audio
+
+Speed of emulator and video updates can be changed in 'init.py'
+
+New:
+Code clean up (separate modules for classes, class handler for opcodes)
