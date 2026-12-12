@@ -4,15 +4,17 @@ Reference: Intersil CDP1802A/AC/BC datasheet, reset and run-mode state
 transitions, instruction summary, and interrupt/DMA descriptions.
 https://electrickery.hosting.philpem.me.uk/comp/comx35/doc/cdp1802data.pdf
 
-Native instruction execution, exact request sampling, IDL and external
-control modes are not yet implemented.
+Instruction coverage is partial. Exact request sampling, IDL, external
+control modes and bus pin timing are not yet implemented.
 """
 
 from enum import Enum, auto
 
 from chip.bus import MemoryBus
+from chip.models.integers import UInt8
 from chip.processors.base import Processor
 
+from .instructions import Instruction, OPCODE_TABLE
 from .registers import Registers
 
 
@@ -31,6 +33,12 @@ class CDP1802(Processor):
         """Connect the CPU to a memory bus and initialize its internal state."""
         self.bus = bus
         self.registers = Registers()
+
+        # Temporary storage for the high address byte between LBR stages.
+        # This models the required intermediate value, not every ALU latch.
+        self.branch_high = UInt8()
+        self._instruction: Instruction | None = None
+        self._stage_index = 0
 
         # Logical external signal levels (True means asserted).
         self._interrupt_requested = False
@@ -66,6 +74,9 @@ class CDP1802(Processor):
         self.phase = Phase.INITIALIZE
         self._interrupt_eligible = False
         self.dma_output = None
+        self._instruction = None
+        self._stage_index = 0
+        self.branch_high.value = 0
 
     def set_interrupt(self, asserted: bool) -> None:
         """Set the logical interrupt request level."""
@@ -85,9 +96,9 @@ class CDP1802(Processor):
     def step_cycle(self) -> None:
         """Advance one native machine cycle, or fail on unfinished execution.
 
-        This initial implementation handles initialization, fetch and DMA
-        at fetch boundaries. Exact interrupt sampling and return-to-fetch
-        transitions depend on the forthcoming instruction implementation.
+        Fetch and each execute stage occupy a separate cycle. External
+        requests are handled at instruction boundaries, not between forced
+        execute stages. Pin-level request sampling is still provisional.
         """
         self.dma_output = None
 
@@ -102,7 +113,11 @@ class CDP1802(Processor):
                 self._dma_in()
             elif self._dma_out_requested:
                 self._dma_out()
-            elif self._interrupt_eligible and self.registers.ie and self._interrupt_requested:
+            elif (
+                self._interrupt_eligible
+                and self.registers.ie
+                and self._interrupt_requested
+            ):
                 self._acknowledge_interrupt()
             else:
                 self._fetch()
@@ -125,12 +140,31 @@ class CDP1802(Processor):
         self.registers.r[self.registers.p.value].value = address + 1
         self.registers.i.value = opcode >> 4
         self.registers.n.value = opcode & 0xF
+        self._instruction = OPCODE_TABLE[opcode]
+        self._stage_index = 0
+        self._interrupt_eligible = False
         self.phase = Phase.EXECUTE
 
     def _execute(self) -> None:
-        """S1 execution will be implemented instruction family by family."""
-        opcode = (self.registers.i.value << 4) | self.registers.n.value
-        raise NotImplementedError(f"CDP1802 opcode 0x{opcode:02X} not implemented")
+        """Perform exactly one stage of the decoded instruction (S1).
+
+        Multi-cycle instructions retain their intermediate state until the
+        next cycle. A completed instruction permits external requests
+        before the next fetch; forced execute stages take priority.
+        """
+        instruction = self._instruction
+        if instruction is None:
+            opcode = (self.registers.i.value << 4) | self.registers.n.value
+            raise NotImplementedError(f"CDP1802 opcode 0x{opcode:02X} not implemented")
+
+        instruction.stages[self._stage_index](self)
+        self._stage_index += 1
+
+        if self._stage_index == len(instruction.stages):
+            self._instruction = None
+            self._stage_index = 0
+            self.phase = Phase.FETCH
+            self._interrupt_eligible = True
 
     def _dma_in(self) -> None:
         """S2: transfer the external byte into M(R0), then increment R0."""
