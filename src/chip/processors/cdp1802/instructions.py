@@ -48,59 +48,59 @@ class Instruction:
 
 def increment(cpu: "CDP1802") -> None:
     """INC: add one to R(N), wrapping at the register's 16-bit limit."""
-    register = cpu.registers.r[cpu.registers.n.value]
+    register = cpu.r[cpu.n.value]
     register.value += 1
 
 
 def decrement(cpu: "CDP1802") -> None:
     """DEC: subtract one from R(N), wrapping below zero."""
-    register = cpu.registers.r[cpu.registers.n.value]
+    register = cpu.r[cpu.n.value]
     register.value -= 1
 
 
 def load_advance(cpu: "CDP1802") -> None:
     """LDA: load D from memory at R(N), then increment that pointer."""
-    register = cpu.registers.r[cpu.registers.n.value]
-    cpu.registers.d.value = cpu.bus.read(register.value)
+    register = cpu.r[cpu.n.value]
+    cpu.d.value = cpu.bus.read(register.value)
     register.value += 1
 
 
 def store(cpu: "CDP1802") -> None:
     """STR: write the accumulator to the memory address in R(N)."""
-    address = cpu.registers.r[cpu.registers.n.value].value
-    cpu.bus.write(address, cpu.registers.d.value)
+    address = cpu.r[cpu.n.value].value
+    cpu.bus.write(address, cpu.d.value)
 
 
 def get_low(cpu: "CDP1802") -> None:
     """GLO: copy the low eight bits of R(N) into the accumulator."""
-    cpu.registers.d.value = cpu.registers.r[cpu.registers.n.value].value
+    cpu.d.value = cpu.r[cpu.n.value].value
 
 
 def get_high(cpu: "CDP1802") -> None:
     """GHI: copy the high eight bits of R(N) into the accumulator."""
-    cpu.registers.d.value = cpu.registers.r[cpu.registers.n.value].value >> 8
+    cpu.d.value = cpu.r[cpu.n.value].value >> 8
 
 
 def select_program_counter(cpu: "CDP1802") -> None:
     """SEP: select R(N) as the program counter for subsequent fetches."""
-    cpu.registers.p.value = cpu.registers.n.value
+    cpu.p.value = cpu.n.value
 
 
 def select_memory_pointer(cpu: "CDP1802") -> None:
     """SEX: select R(N) as the pointer for X-addressed instructions."""
-    cpu.registers.x.value = cpu.registers.n.value
+    cpu.x.value = cpu.n.value
 
 
 def long_branch_high(cpu: "CDP1802") -> None:
     """LBR, first S1: read the upper byte of the target address."""
-    pointer = cpu.registers.r[cpu.registers.p.value]
+    pointer = cpu.r[cpu.p.value]
     cpu.branch_high.value = cpu.bus.read(pointer.value)
     pointer.value += 1
 
 
 def long_branch_low(cpu: "CDP1802") -> None:
     """LBR, second S1: read the lower byte and replace the program counter."""
-    pointer = cpu.registers.r[cpu.registers.p.value]
+    pointer = cpu.r[cpu.p.value]
     low = cpu.bus.read(pointer.value)
     pointer.value = (cpu.branch_high.value << 8) | low
 
