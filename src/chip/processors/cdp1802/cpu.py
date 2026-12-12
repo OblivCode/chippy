@@ -10,7 +10,7 @@ boundaries; sub-cycle electrical timing is not simulated.
 
 from enum import Enum, auto
 
-from chip.bus import MemoryBus
+from chip.bus.cdp1802 import CDP1802Bus
 from chip.models.integers import UInt4, UInt8, UInt16
 from chip.processors.base import Processor
 
@@ -39,7 +39,7 @@ class Mode(Enum):
 class CDP1802(Processor):
     """Reusable CDP1802 CPU, independent of any particular machine."""
 
-    def __init__(self, bus: MemoryBus) -> None:
+    def __init__(self, bus: CDP1802Bus) -> None:
         """Connect the CPU to a memory bus and initialize its internal state."""
         self.bus = bus
         # The CPU owns its registers. Unspecified power-on values start
@@ -76,6 +76,8 @@ class CDP1802(Processor):
         self._stage_index = 0
 
         # Logical external signal levels (True means asserted).
+        # EF pins are active low; True means the external flag is asserted.
+        self._external_flags = [False] * 4
         self._interrupt_requested = False
         self._dma_in_requested = False
         self._dma_out_requested = False
@@ -143,6 +145,18 @@ class CDP1802(Processor):
             raise ValueError("Enter PAUSE from RUN")
         else:
             self.mode = mode
+
+    def set_external_flag(self, number: int, asserted: bool) -> None:
+        """Set EF1 through EF4 (True represents a low physical pin)."""
+        if not 1 <= number <= 4:
+            raise ValueError("External flag number must be 1 through 4")
+        self._external_flags[number - 1] = asserted
+
+    def external_flag(self, number: int) -> bool:
+        """Return the logical value of an external flag."""
+        if not 1 <= number <= 4:
+            raise ValueError("External flag number must be 1 through 4")
+        return self._external_flags[number - 1]
 
     def set_interrupt(self, asserted: bool) -> None:
         """Set the logical interrupt request level."""

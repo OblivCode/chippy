@@ -111,15 +111,107 @@ def idle(cpu: "CDP1802") -> None:
     cpu._idle_cycle()
 
 
+def read_immediate(cpu: "CDP1802") -> int:
+    """Read the operand following the opcode and advance the active PC."""
+    pointer = cpu.r[cpu.p.value]
+    value = cpu.bus.read(pointer.value)
+    pointer.value += 1
+    return value
+
+
+def read_via_x(cpu: "CDP1802") -> int:
+    """Read a byte at R(X) without changing the pointer."""
+    return cpu.bus.read(cpu.r[cpu.x.value].value)
+
+
+def load_via_n(cpu: "CDP1802") -> None:
+    """LDN: load D from the address in R(N); N=0 belongs to IDL."""
+    cpu.d.value = cpu.bus.read(cpu.r[cpu.n.value].value)
+
+
+def load_via_x(cpu: "CDP1802") -> None:
+    """LDX: load the accumulator from memory at R(X)."""
+    cpu.d.value = read_via_x(cpu)
+
+
+def load_x_advance(cpu: "CDP1802") -> None:
+    """LDXA: load D from R(X) and advance that pointer."""
+    pointer = cpu.r[cpu.x.value]
+    cpu.d.value = cpu.bus.read(pointer.value)
+    pointer.value += 1
+
+
+def load_immediate(cpu: "CDP1802") -> None:
+    """LDI: load the byte following the opcode into D."""
+    cpu.d.value = read_immediate(cpu)
+
+
+def store_x_decrement(cpu: "CDP1802") -> None:
+    """STXD: store D at R(X), then move the pointer back one byte."""
+    pointer = cpu.r[cpu.x.value]
+    cpu.bus.write(pointer.value, cpu.d.value)
+    pointer.value -= 1
+
+
+def increment_x(cpu: "CDP1802") -> None:
+    """IRX: increment the register selected by X."""
+    cpu.r[cpu.x.value].value += 1
+
+
+def put_low(cpu: "CDP1802") -> None:
+    """PLO: replace the low byte of R(N), preserving its high byte."""
+    register = cpu.r[cpu.n.value]
+    register.value = (register.value & 0xFF00) | cpu.d.value
+
+
+def put_high(cpu: "CDP1802") -> None:
+    """PHI: replace the high byte of R(N), preserving its low byte."""
+    register = cpu.r[cpu.n.value]
+    register.value = (register.value & 0xFF) | (cpu.d.value << 8)
+
+
+def output_port(cpu: "CDP1802") -> None:
+    """OUT: send M(R(X)) to port N, then advance R(X)."""
+    pointer = cpu.r[cpu.x.value]
+    value = cpu.bus.read(pointer.value)
+    cpu.bus.output(cpu.n.value, value)
+    pointer.value += 1
+
+
+def input_port(cpu: "CDP1802") -> None:
+    """INP: copy the port byte to D and M(R(X)); do not advance R(X)."""
+    value = cpu.bus.input(cpu.n.value & 7)
+    cpu.bus.write(cpu.r[cpu.x.value].value, value)
+    cpu.d.value = value
+
+
 # One definition can describe an entire family of register instructions.
 INSTRUCTIONS = (
     Instruction("IDL", 0xFF, 0x00, (idle,)),
+    # Split the LDN range so that opcode 00 remains IDL.
+    Instruction("LDN", 0xFF, 0x01, (load_via_n,)),
+    Instruction("LDN", 0xFE, 0x02, (load_via_n,)),
+    Instruction("LDN", 0xFC, 0x04, (load_via_n,)),
+    Instruction("LDN", 0xF8, 0x08, (load_via_n,)),
     Instruction("INC", 0xF0, 0x10, (increment,)),
     Instruction("DEC", 0xF0, 0x20, (decrement,)),
     Instruction("LDA", 0xF0, 0x40, (load_advance,)),
     Instruction("STR", 0xF0, 0x50, (store,)),
+    Instruction("IRX", 0xFF, 0x60, (increment_x,)),
+    Instruction("OUT", 0xFF, 0x61, (output_port,)),
+    Instruction("OUT", 0xFE, 0x62, (output_port,)),
+    Instruction("OUT", 0xFC, 0x64, (output_port,)),
+    Instruction("INP", 0xFF, 0x69, (input_port,)),
+    Instruction("INP", 0xFE, 0x6A, (input_port,)),
+    Instruction("INP", 0xFC, 0x6C, (input_port,)),
+    Instruction("LDXA", 0xFF, 0x72, (load_x_advance,)),
+    Instruction("STXD", 0xFF, 0x73, (store_x_decrement,)),
     Instruction("GLO", 0xF0, 0x80, (get_low,)),
     Instruction("GHI", 0xF0, 0x90, (get_high,)),
+    Instruction("PLO", 0xF0, 0xA0, (put_low,)),
+    Instruction("PHI", 0xF0, 0xB0, (put_high,)),
+    Instruction("LDX", 0xFF, 0xF0, (load_via_x,)),
+    Instruction("LDI", 0xFF, 0xF8, (load_immediate,)),
     Instruction("LBR", 0xFF, 0xC0, (long_branch_high, long_branch_low)),
     Instruction("SEP", 0xF0, 0xD0, (select_program_counter,)),
     Instruction("SEX", 0xF0, 0xE0, (select_memory_pointer,)),
