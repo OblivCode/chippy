@@ -91,18 +91,96 @@ def select_memory_pointer(cpu: "CDP1802") -> None:
     cpu.x.value = cpu.n.value
 
 
-def long_branch_high(cpu: "CDP1802") -> None:
-    """LBR, first S1: read the upper byte of the target address."""
+def _branch_condition(cpu: "CDP1802") -> bool:
+    """Decode the condition shared by short and long branch instructions.
+
+    N's low three bits select the condition; its high bit negates it.
+    The external flags are logical assertions, not raw pin voltages.
+    """
+    selector = cpu.n.value & 7
+    if selector == 0:
+        condition = True
+    elif selector == 1:
+        condition = cpu.q
+    elif selector == 2:
+        condition = cpu.d.value == 0
+    elif selector == 3:
+        condition = cpu.df
+    else:
+        condition = cpu.external_flag(selector - 3)
+
+    if cpu.n.value & 8:
+        return not condition
+    return condition
+
+
+def short_branch(cpu: "CDP1802") -> None:
+    """Replace the low byte of R(P) if the branch condition is true.
+
+    Keep the page of the operand address, not the address of the opcode.
+    A failed branch (including SKP) advances past the operand.
+    """
     pointer = cpu.r[cpu.p.value]
-    cpu.branch_high.value = cpu.bus.read(pointer.value)
+    if _branch_condition(cpu):
+        target = cpu.bus.read(pointer.value)
+        pointer.value = (pointer.value & 0xFF00) | target
+    else:
+        pointer.value += 1
+
+
+def long_branch_high(cpu: "CDP1802") -> None:
+    """First S1: decide the branch and retain the target's high byte."""
+    pointer = cpu.r[cpu.p.value]
+    cpu.branch_taken = _branch_condition(cpu)
+    if cpu.branch_taken:
+        cpu.branch_high.value = cpu.bus.read(pointer.value)
     pointer.value += 1
 
 
 def long_branch_low(cpu: "CDP1802") -> None:
-    """LBR, second S1: read the lower byte and replace the program counter."""
+    """Second S1: finish a taken branch or advance past its last operand."""
     pointer = cpu.r[cpu.p.value]
-    low = cpu.bus.read(pointer.value)
-    pointer.value = (cpu.branch_high.value << 8) | low
+    if cpu.branch_taken:
+        low = cpu.bus.read(pointer.value)
+        pointer.value = (cpu.branch_high.value << 8) | low
+    else:
+        pointer.value += 1
+
+
+def long_skip_first(cpu: "CDP1802") -> None:
+    """First S1: decide whether the next two bytes should be skipped."""
+    selector = cpu.n.value
+    if selector == 5:      # LSNQ
+        cpu.branch_taken = not cpu.q
+    elif selector == 6:    # LSNZ
+        cpu.branch_taken = cpu.d.value != 0
+    elif selector == 7:    # LSNF
+        cpu.branch_taken = not cpu.df
+    elif selector == 8:    # LSKP
+        cpu.branch_taken = True
+    elif selector == 12:   # LSIE
+        cpu.branch_taken = cpu.ie
+    elif selector == 13:   # LSQ
+        cpu.branch_taken = cpu.q
+    elif selector == 14:   # LSZ
+        cpu.branch_taken = cpu.d.value == 0
+    else:                  # LSDF (selector 15)
+        cpu.branch_taken = cpu.df
+
+    if cpu.branch_taken:
+        cpu.r[cpu.p.value].value += 1
+
+
+def long_skip_second(cpu: "CDP1802") -> None:
+    """Second S1: skip the second byte if the condition was true."""
+    if cpu.branch_taken:
+        cpu.r[cpu.p.value].value += 1
+
+
+def no_operation(cpu: "CDP1802") -> None:
+    """NOP: occupy an execution cycle without changing the registers."""
+    # C4 needs two S1 cycles, even though neither changes CPU state.
+    pass
 
 
 def idle(cpu: "CDP1802") -> None:
@@ -364,7 +442,38 @@ INSTRUCTIONS = (
     Instruction("PHI", 0xF0, 0xB0, (put_high,)),
     Instruction("LDX", 0xFF, 0xF0, (load_via_x,)),
     Instruction("LDI", 0xFF, 0xF8, (load_immediate,)),
+    Instruction("BR", 0xFF, 0x30, (short_branch,)),
+    Instruction("BQ", 0xFF, 0x31, (short_branch,)),
+    Instruction("BZ", 0xFF, 0x32, (short_branch,)),
+    Instruction("BDF", 0xFF, 0x33, (short_branch,)),
+    Instruction("B1", 0xFF, 0x34, (short_branch,)),
+    Instruction("B2", 0xFF, 0x35, (short_branch,)),
+    Instruction("B3", 0xFF, 0x36, (short_branch,)),
+    Instruction("B4", 0xFF, 0x37, (short_branch,)),
+    Instruction("SKP", 0xFF, 0x38, (short_branch,)),
+    Instruction("BNQ", 0xFF, 0x39, (short_branch,)),
+    Instruction("BNZ", 0xFF, 0x3A, (short_branch,)),
+    Instruction("BNF", 0xFF, 0x3B, (short_branch,)),
+    Instruction("BN1", 0xFF, 0x3C, (short_branch,)),
+    Instruction("BN2", 0xFF, 0x3D, (short_branch,)),
+    Instruction("BN3", 0xFF, 0x3E, (short_branch,)),
+    Instruction("BN4", 0xFF, 0x3F, (short_branch,)),
     Instruction("LBR", 0xFF, 0xC0, (long_branch_high, long_branch_low)),
+    Instruction("LBQ", 0xFF, 0xC1, (long_branch_high, long_branch_low)),
+    Instruction("LBZ", 0xFF, 0xC2, (long_branch_high, long_branch_low)),
+    Instruction("LBDF", 0xFF, 0xC3, (long_branch_high, long_branch_low)),
+    Instruction("NOP", 0xFF, 0xC4, (no_operation, no_operation)),
+    Instruction("LSNQ", 0xFF, 0xC5, (long_skip_first, long_skip_second)),
+    Instruction("LSNZ", 0xFF, 0xC6, (long_skip_first, long_skip_second)),
+    Instruction("LSNF", 0xFF, 0xC7, (long_skip_first, long_skip_second)),
+    Instruction("LSKP", 0xFF, 0xC8, (long_skip_first, long_skip_second)),
+    Instruction("LBNQ", 0xFF, 0xC9, (long_branch_high, long_branch_low)),
+    Instruction("LBNZ", 0xFF, 0xCA, (long_branch_high, long_branch_low)),
+    Instruction("LBNF", 0xFF, 0xCB, (long_branch_high, long_branch_low)),
+    Instruction("LSIE", 0xFF, 0xCC, (long_skip_first, long_skip_second)),
+    Instruction("LSQ", 0xFF, 0xCD, (long_skip_first, long_skip_second)),
+    Instruction("LSZ", 0xFF, 0xCE, (long_skip_first, long_skip_second)),
+    Instruction("LSDF", 0xFF, 0xCF, (long_skip_first, long_skip_second)),
     Instruction("SEP", 0xF0, 0xD0, (select_program_counter,)),
     Instruction("SEX", 0xF0, 0xE0, (select_memory_pointer,)),
 )

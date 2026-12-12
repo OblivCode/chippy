@@ -68,6 +68,7 @@ class CDP1802(Processor):
         # Temporary storage for the high address byte between LBR stages.
         # This models the required intermediate value, not every ALU latch.
         self.branch_high = UInt8()
+        self.branch_taken = False
         self._instruction: Instruction | None = None
         self._executing = False
         self._initialize_pending = True
@@ -116,6 +117,7 @@ class CDP1802(Processor):
         self._instruction = None
         self._stage_index = 0
         self.branch_high.value = 0
+        self.branch_taken = False
         self._executing = False
         self._initialize_pending = True
         self.idle = False
