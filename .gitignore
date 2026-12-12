@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 ideas.txt
+
+# Locally supplied firmware (not distributed with Chippy).
+/firmware/
