@@ -105,8 +105,15 @@ def long_branch_low(cpu: "CDP1802") -> None:
     pointer.value = (cpu.branch_high.value << 8) | low
 
 
+def idle(cpu: "CDP1802") -> None:
+    """IDL: expose M(R0) and wait in S1 for DMA or an enabled interrupt."""
+    cpu.idle = True
+    cpu._idle_cycle()
+
+
 # One definition can describe an entire family of register instructions.
 INSTRUCTIONS = (
+    Instruction("IDL", 0xFF, 0x00, (idle,)),
     Instruction("INC", 0xF0, 0x10, (increment,)),
     Instruction("DEC", 0xF0, 0x20, (decrement,)),
     Instruction("LDA", 0xF0, 0x40, (load_advance,)),

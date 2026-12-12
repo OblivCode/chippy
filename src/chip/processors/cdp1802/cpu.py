@@ -4,8 +4,8 @@ Reference: Intersil CDP1802A/AC/BC datasheet, reset and run-mode state
 transitions, instruction summary, and interrupt/DMA descriptions.
 https://electrickery.hosting.philpem.me.uk/comp/comx35/doc/cdp1802data.pdf
 
-Instruction coverage is partial. Exact request sampling, IDL, external
-control modes and bus pin timing are not yet implemented.
+Instruction coverage is partial. Requests are sampled at machine-cycle
+boundaries; sub-cycle electrical timing is not simulated.
 """
 
 from enum import Enum, auto
@@ -23,6 +23,17 @@ class Phase(Enum):
     INITIALIZE = auto()
     FETCH = auto()
     EXECUTE = auto()
+    DMA = auto()
+    INTERRUPT = auto()
+
+
+class Mode(Enum):
+    """Operating modes selected by the CLEAR and WAIT input pins."""
+
+    RESET = auto()
+    RUN = auto()
+    PAUSE = auto()
+    LOAD = auto()
 
 
 class CDP1802(Processor):
@@ -58,6 +69,10 @@ class CDP1802(Processor):
         # This models the required intermediate value, not every ALU latch.
         self.branch_high = UInt8()
         self._instruction: Instruction | None = None
+        self._executing = False
+        self._initialize_pending = True
+        self.idle = False
+        self.mode = Mode.RUN
         self._stage_index = 0
 
         # Logical external signal levels (True means asserted).
@@ -68,6 +83,8 @@ class CDP1802(Processor):
 
         # Output is available only after a DMA-output cycle.
         self.dma_output: int | None = None
+        # Byte driven by RAM during an IDL cycle, if any.
+        self.idle_output: int | None = None
 
         # Count elapsed native clock pulses, including the reset exception.
         self.clock_cycles = 0
@@ -97,6 +114,35 @@ class CDP1802(Processor):
         self._instruction = None
         self._stage_index = 0
         self.branch_high.value = 0
+        self._executing = False
+        self._initialize_pending = True
+        self.idle = False
+        self.idle_output = None
+        self.mode = Mode.RUN
+
+    def set_mode(self, mode: Mode) -> None:
+        """Select a control mode at a machine-cycle boundary.
+
+        RESET holds the CPU until RUN or LOAD. PAUSE preserves an
+        unfinished instruction. LOAD is entered from RESET and accepts
+        DMA input without fetching instructions; leave it through RESET.
+        The interface models legal mode changes, not pin transition timing.
+        """
+        if mode is self.mode:
+            return
+        if mode is Mode.RESET:
+            self.reset()
+            self.mode = Mode.RESET
+        elif mode is Mode.LOAD:
+            if self.mode is not Mode.RESET:
+                raise ValueError("Enter LOAD from RESET")
+            self.mode = Mode.LOAD
+        elif self.mode is Mode.LOAD:
+            raise ValueError("Leave LOAD through RESET")
+        elif mode is Mode.PAUSE and self.mode is not Mode.RUN:
+            raise ValueError("Enter PAUSE from RUN")
+        else:
+            self.mode = mode
 
     def set_interrupt(self, asserted: bool) -> None:
         """Set the logical interrupt request level."""
@@ -114,44 +160,71 @@ class CDP1802(Processor):
         self._dma_out_requested = asserted
 
     def step_cycle(self) -> None:
-        """Advance one native machine cycle, or fail on unfinished execution.
+        """Advance the virtual clock by one cycle-sized interval.
 
-        Fetch and each execute stage occupy a separate cycle. External
-        requests are handled at instruction boundaries, not between forced
-        execute stages. Pin-level request sampling is still provisional.
+        Phase records the cycle just performed. A paused or held-reset
+        processor consumes elapsed clock time without executing a cycle.
+        Requests are sampled at the boundary, after mandatory stages.
         """
         self.dma_output = None
+        self.idle_output = None
 
-        if self.phase is Phase.INITIALIZE:
+        if self.mode in (Mode.RESET, Mode.PAUSE):
+            self.clock_cycles += 8
+            return
+
+        if self._initialize_pending:
+            self.phase = Phase.INITIALIZE
             self._initialize()
+            self._initialize_pending = False
             self.clock_cycles += 9
             return
 
-        if self.phase is Phase.FETCH:
-            # Service requests in priority order at an eligible boundary.
+        if self.mode is Mode.LOAD:
+            # Front-panel loading accepts successive bytes without running code.
             if self._dma_in_requested:
+                self.phase = Phase.DMA
                 self._dma_in()
-            elif self._dma_out_requested:
-                self._dma_out()
-            elif (
-                self._interrupt_eligible
-                and self.ie
-                and self._interrupt_requested
-            ):
-                self._acknowledge_interrupt()
             else:
-                self._fetch()
-        else:
+                self.phase = Phase.EXECUTE
+            self.clock_cycles += 8
+            return
+
+        if self._executing:
+            self.phase = Phase.EXECUTE
             self._execute()
+        elif self._dma_in_requested:
+            self.phase = Phase.DMA
+            self._dma_in()
+            self.idle = False
+            self._interrupt_eligible = True
+        elif self._dma_out_requested:
+            self.phase = Phase.DMA
+            self._dma_out()
+            self.idle = False
+            self._interrupt_eligible = True
+        elif self._interrupt_eligible and self.ie and self._interrupt_requested:
+            self.phase = Phase.INTERRUPT
+            self._acknowledge_interrupt()
+            self.idle = False
+        elif self.idle:
+            self.phase = Phase.EXECUTE
+            self._idle_cycle()
+        else:
+            self.phase = Phase.FETCH
+            self._fetch()
 
         self.clock_cycles += 8
+
+    def _idle_cycle(self) -> None:
+        """S1 while idle: expose M(R0) without advancing any register."""
+        self.idle_output = self.bus.read(self.r[0].value)
 
     def _initialize(self) -> None:
         """Complete the nine-clock initialization cycle (S1)."""
         self.x.value = 0
         self.p.value = 0
         self.r[0].value = 0
-        self.phase = Phase.FETCH
 
     def _fetch(self) -> None:
         """Fetch the native opcode from R(P), increment R(P), and decode I/N."""
@@ -163,7 +236,7 @@ class CDP1802(Processor):
         self._instruction = OPCODE_TABLE[opcode]
         self._stage_index = 0
         self._interrupt_eligible = False
-        self.phase = Phase.EXECUTE
+        self._executing = True
 
     def _execute(self) -> None:
         """Perform exactly one stage of the decoded instruction (S1).
@@ -183,7 +256,7 @@ class CDP1802(Processor):
         if self._stage_index == len(instruction.stages):
             self._instruction = None
             self._stage_index = 0
-            self.phase = Phase.FETCH
+            self._executing = False
             self._interrupt_eligible = True
 
     def _dma_in(self) -> None:
