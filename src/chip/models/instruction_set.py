@@ -1,2 +1,0 @@
-class InstructionSet:
-    pass
