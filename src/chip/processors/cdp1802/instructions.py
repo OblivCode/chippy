@@ -185,8 +185,160 @@ def input_port(cpu: "CDP1802") -> None:
     cpu.d.value = value
 
 
+def _add(cpu: "CDP1802", operand: int, carry: int = 0) -> None:
+    """Add using an unrestricted integer so the ninth bit is not lost."""
+    result = cpu.d.value + operand + carry
+    cpu.df = result > 0xFF
+    cpu.d.value = result
+
+
+def _subtract(cpu: "CDP1802", left: int, right: int, borrow: int = 0) -> None:
+    """Subtract, setting DF for no borrow; D keeps the low eight bits."""
+    result = left - right - borrow
+    cpu.df = result >= 0
+    cpu.d.value = result
+
+
+def bitwise_or(cpu: "CDP1802") -> None:
+    """OR: combine D and memory using inclusive OR."""
+    cpu.d.value |= read_via_x(cpu)
+
+
+def or_immediate(cpu: "CDP1802") -> None:
+    """ORI: combine D and the immediate byte using OR."""
+    cpu.d.value |= read_immediate(cpu)
+
+
+def bitwise_and(cpu: "CDP1802") -> None:
+    """AND: retain bits set in both D and memory."""
+    cpu.d.value &= read_via_x(cpu)
+
+
+def and_immediate(cpu: "CDP1802") -> None:
+    """ANI: retain bits set in both D and the immediate byte."""
+    cpu.d.value &= read_immediate(cpu)
+
+
+def bitwise_xor(cpu: "CDP1802") -> None:
+    """XOR: retain bits that differ between D and memory."""
+    cpu.d.value ^= read_via_x(cpu)
+
+
+def xor_immediate(cpu: "CDP1802") -> None:
+    """XRI: retain bits that differ between D and the immediate byte."""
+    cpu.d.value ^= read_immediate(cpu)
+
+
+def add(cpu: "CDP1802") -> None:
+    """ADD: add memory to D, updating carry."""
+    _add(cpu, read_via_x(cpu))
+
+
+def add_immediate(cpu: "CDP1802") -> None:
+    """ADI: add the immediate byte to D."""
+    _add(cpu, read_immediate(cpu))
+
+
+def add_with_carry(cpu: "CDP1802") -> None:
+    """ADC: add memory and the incoming carry to D."""
+    _add(cpu, read_via_x(cpu), int(cpu.df))
+
+
+def add_immediate_with_carry(cpu: "CDP1802") -> None:
+    """ADCI: add the immediate byte and incoming carry to D."""
+    _add(cpu, read_immediate(cpu), int(cpu.df))
+
+
+def subtract_d(cpu: "CDP1802") -> None:
+    """SD: subtract D from the memory byte."""
+    _subtract(cpu, read_via_x(cpu), cpu.d.value)
+
+
+def subtract_d_immediate(cpu: "CDP1802") -> None:
+    """SDI: subtract D from the immediate byte."""
+    _subtract(cpu, read_immediate(cpu), cpu.d.value)
+
+
+def subtract_d_with_borrow(cpu: "CDP1802") -> None:
+    """SDB: subtract D and the incoming borrow from memory."""
+    _subtract(cpu, read_via_x(cpu), cpu.d.value, int(not cpu.df))
+
+
+def subtract_d_immediate_with_borrow(cpu: "CDP1802") -> None:
+    """SDBI: subtract D and the incoming borrow from the immediate byte."""
+    _subtract(cpu, read_immediate(cpu), cpu.d.value, int(not cpu.df))
+
+
+def subtract_memory(cpu: "CDP1802") -> None:
+    """SM: subtract the memory byte from D."""
+    _subtract(cpu, cpu.d.value, read_via_x(cpu))
+
+
+def subtract_memory_immediate(cpu: "CDP1802") -> None:
+    """SMI: subtract the immediate byte from D."""
+    _subtract(cpu, cpu.d.value, read_immediate(cpu))
+
+
+def subtract_memory_with_borrow(cpu: "CDP1802") -> None:
+    """SMB: subtract memory and the incoming borrow from D."""
+    _subtract(cpu, cpu.d.value, read_via_x(cpu), int(not cpu.df))
+
+
+def subtract_memory_immediate_with_borrow(cpu: "CDP1802") -> None:
+    """SMBI: subtract the immediate byte and incoming borrow from D."""
+    _subtract(cpu, cpu.d.value, read_immediate(cpu), int(not cpu.df))
+
+
+def shift_right(cpu: "CDP1802") -> None:
+    """SHR: move D right, copying the outgoing low bit into DF."""
+    cpu.df = bool(cpu.d.value & 1)
+    cpu.d.value >>= 1
+
+
+def shift_left(cpu: "CDP1802") -> None:
+    """SHL: move D left, copying the outgoing high bit into DF."""
+    cpu.df = bool(cpu.d.value & 0x80)
+    cpu.d.value <<= 1
+
+
+def shift_right_with_carry(cpu: "CDP1802") -> None:
+    """SHRC: shift right through DF, preserving the old carry first."""
+    carry = int(cpu.df)
+    cpu.df = bool(cpu.d.value & 1)
+    cpu.d.value = (cpu.d.value >> 1) | (carry << 7)
+
+
+def shift_left_with_carry(cpu: "CDP1802") -> None:
+    """SHLC: shift left through DF, preserving the old carry first."""
+    carry = int(cpu.df)
+    cpu.df = bool(cpu.d.value & 0x80)
+    cpu.d.value = (cpu.d.value << 1) | carry
+
+
 # One definition can describe an entire family of register instructions.
 INSTRUCTIONS = (
+    Instruction("OR", 0xFF, 0xF1, (bitwise_or,)),
+    Instruction("ORI", 0xFF, 0xF9, (or_immediate,)),
+    Instruction("AND", 0xFF, 0xF2, (bitwise_and,)),
+    Instruction("ANI", 0xFF, 0xFA, (and_immediate,)),
+    Instruction("XOR", 0xFF, 0xF3, (bitwise_xor,)),
+    Instruction("XRI", 0xFF, 0xFB, (xor_immediate,)),
+    Instruction("ADD", 0xFF, 0xF4, (add,)),
+    Instruction("ADI", 0xFF, 0xFC, (add_immediate,)),
+    Instruction("ADC", 0xFF, 0x74, (add_with_carry,)),
+    Instruction("ADCI", 0xFF, 0x7C, (add_immediate_with_carry,)),
+    Instruction("SD", 0xFF, 0xF5, (subtract_d,)),
+    Instruction("SDI", 0xFF, 0xFD, (subtract_d_immediate,)),
+    Instruction("SDB", 0xFF, 0x75, (subtract_d_with_borrow,)),
+    Instruction("SDBI", 0xFF, 0x7D, (subtract_d_immediate_with_borrow,)),
+    Instruction("SM", 0xFF, 0xF7, (subtract_memory,)),
+    Instruction("SMI", 0xFF, 0xFF, (subtract_memory_immediate,)),
+    Instruction("SMB", 0xFF, 0x77, (subtract_memory_with_borrow,)),
+    Instruction("SMBI", 0xFF, 0x7F, (subtract_memory_immediate_with_borrow,)),
+    Instruction("SHR", 0xFF, 0xF6, (shift_right,)),
+    Instruction("SHL", 0xFF, 0xFE, (shift_left,)),
+    Instruction("SHRC", 0xFF, 0x76, (shift_right_with_carry,)),
+    Instruction("SHLC", 0xFF, 0x7E, (shift_left_with_carry,)),
     Instruction("IDL", 0xFF, 0x00, (idle,)),
     # Split the LDN range so that opcode 00 remains IDL.
     Instruction("LDN", 0xFF, 0x01, (load_via_n,)),
