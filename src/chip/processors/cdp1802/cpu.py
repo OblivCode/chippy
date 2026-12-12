@@ -13,6 +13,8 @@ from enum import Enum, auto
 from chip.bus import MemoryBus
 from chip.processors.base import Processor
 
+from .registers import Registers
+
 
 class Phase(Enum):
     """Internal execution phases; initialization uses hardware state S1."""
@@ -26,25 +28,9 @@ class CDP1802(Processor):
     """Reusable CDP1802 CPU, independent of any particular machine."""
 
     def __init__(self, bus: MemoryBus) -> None:
+        """Connect the CPU to a memory bus and initialize its internal state."""
         self.bus = bus
-
-        # Sixteen 16-bit registers. P and X select entries in this bank.
-        self.r = [0] * 16
-        self.p = 0
-        self.x = 0
-
-        # D: accumulator; DF: carry/borrow flag; T: saved X/P selectors.
-        self.d = 0
-        self.df = 0
-        self.t = 0
-
-        # I and N hold the high and low nibbles of the fetched opcode.
-        self.i = 0
-        self.n = 0
-
-        # Interrupt enable and programmable one-bit output.
-        self.ie = True
-        self.q = False
+        self.registers = Registers()
 
         # Logical external signal levels (True means asserted).
         self._interrupt_requested = False
@@ -64,7 +50,7 @@ class CDP1802(Processor):
     @property
     def program_counter(self) -> int:
         """R(P) is the active program counter, not a separate register."""
-        return self.r[self.p]
+        return self.registers.r[self.registers.p.value].value
 
     def reset(self) -> None:
         """Begin reset, then initialize X, P and R0 on the next cycle.
@@ -73,10 +59,10 @@ class CDP1802(Processor):
         registers at construction are a deterministic power-on convention.
         External input levels and elapsed time survive a CPU reset.
         """
-        self.i = 0
-        self.n = 0
-        self.q = False
-        self.ie = True
+        self.registers.i.value = 0
+        self.registers.n.value = 0
+        self.registers.q = False
+        self.registers.ie = True
         self.phase = Phase.INITIALIZE
         self._interrupt_eligible = False
         self.dma_output = None
@@ -116,7 +102,7 @@ class CDP1802(Processor):
                 self._dma_in()
             elif self._dma_out_requested:
                 self._dma_out()
-            elif self._interrupt_eligible and self.ie and self._interrupt_requested:
+            elif self._interrupt_eligible and self.registers.ie and self._interrupt_requested:
                 self._acknowledge_interrupt()
             else:
                 self._fetch()
@@ -127,41 +113,41 @@ class CDP1802(Processor):
 
     def _initialize(self) -> None:
         """Complete the nine-clock initialization cycle (S1)."""
-        self.x = 0
-        self.p = 0
-        self.r[0] = 0
+        self.registers.x.value = 0
+        self.registers.p.value = 0
+        self.registers.r[0].value = 0
         self.phase = Phase.FETCH
 
     def _fetch(self) -> None:
         """Fetch the native opcode from R(P), increment R(P), and decode I/N."""
         address = self.program_counter
         opcode = self.bus.read(address)
-        self.r[self.p] = (address + 1) & 0xFFFF
-        self.i = opcode >> 4
-        self.n = opcode & 0xF
+        self.registers.r[self.registers.p.value].value = address + 1
+        self.registers.i.value = opcode >> 4
+        self.registers.n.value = opcode & 0xF
         self.phase = Phase.EXECUTE
 
     def _execute(self) -> None:
         """S1 execution will be implemented instruction family by family."""
-        opcode = (self.i << 4) | self.n
+        opcode = (self.registers.i.value << 4) | self.registers.n.value
         raise NotImplementedError(f"CDP1802 opcode 0x{opcode:02X} not implemented")
 
     def _dma_in(self) -> None:
         """S2: transfer the external byte into M(R0), then increment R0."""
-        address = self.r[0]
+        address = self.registers.r[0].value
         self.bus.write(address, self._dma_input)
-        self.r[0] = (address + 1) & 0xFFFF
+        self.registers.r[0].value = address + 1
 
     def _dma_out(self) -> None:
         """S2: transfer M(R0) to the requesting device, then increment R0."""
-        address = self.r[0]
+        address = self.registers.r[0].value
         self.dma_output = self.bus.read(address)
-        self.r[0] = (address + 1) & 0xFFFF
+        self.registers.r[0].value = address + 1
 
     def _acknowledge_interrupt(self) -> None:
         """S3: save selectors, switch to R1, and disable interrupts."""
-        self.t = (self.x << 4) | self.p
-        self.x = 2
-        self.p = 1
-        self.ie = False
+        self.registers.t.value = (self.registers.x.value << 4) | self.registers.p.value
+        self.registers.x.value = 2
+        self.registers.p.value = 1
+        self.registers.ie = False
         self._interrupt_eligible = False
