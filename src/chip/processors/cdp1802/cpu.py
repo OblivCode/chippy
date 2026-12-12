@@ -4,8 +4,9 @@ Reference: Intersil CDP1802A/AC/BC datasheet, reset and run-mode state
 transitions, instruction summary, and interrupt/DMA descriptions.
 https://electrickery.hosting.philpem.me.uk/comp/comx35/doc/cdp1802data.pdf
 
-Instruction coverage is partial. Requests are sampled at machine-cycle
-boundaries; sub-cycle electrical timing is not simulated.
+The documented CDP1802 instruction set is represented. Requests are
+sampled at machine-cycle boundaries; sub-cycle electrical timing is not
+simulated, and hardware accuracy still needs independent verification.
 """
 
 from enum import Enum, auto
@@ -65,8 +66,8 @@ class CDP1802(Processor):
         self.ie = True
         self.q = False
 
-        # Temporary storage for the high address byte between LBR stages.
-        # This models the required intermediate value, not every ALU latch.
+        # Temporary branch state persists between the two execute stages.
+        # This models the required intermediate values, not every ALU latch.
         self.branch_high = UInt8()
         self.branch_taken = False
         self._instruction: Instruction | None = None
@@ -264,7 +265,7 @@ class CDP1802(Processor):
         instruction = self._instruction
         if instruction is None:
             opcode = (self.i.value << 4) | self.n.value
-            raise NotImplementedError(f"CDP1802 opcode 0x{opcode:02X} not implemented")
+            raise ValueError(f"Undefined CDP1802 opcode 0x{opcode:02X}")
 
         instruction.stages[self._stage_index](self)
         self._stage_index += 1

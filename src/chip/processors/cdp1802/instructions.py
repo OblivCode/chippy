@@ -393,55 +393,59 @@ def shift_left_with_carry(cpu: "CDP1802") -> None:
     cpu.d.value = (cpu.d.value << 1) | carry
 
 
+def _restore_selectors(cpu: "CDP1802", enable_interrupts: bool) -> None:
+    """Restore P and X from memory and advance the original X pointer."""
+    # Keep a reference to the old R(X): X itself is about to change.
+    pointer = cpu.r[cpu.x.value]
+    selectors = cpu.bus.read(pointer.value)
+    pointer.value += 1
+    cpu.x.value = selectors >> 4
+    cpu.p.value = selectors & 0xF
+    cpu.ie = enable_interrupts
+
+
+def return_from_interrupt(cpu: "CDP1802") -> None:
+    """RET: restore the saved selectors and enable interrupts."""
+    _restore_selectors(cpu, True)
+
+
+def disable_interrupts(cpu: "CDP1802") -> None:
+    """DIS: restore the saved selectors but leave interrupts disabled."""
+    _restore_selectors(cpu, False)
+
+
+def save_selectors(cpu: "CDP1802") -> None:
+    """SAV: store T at R(X) without changing the memory pointer."""
+    cpu.bus.write(cpu.r[cpu.x.value].value, cpu.t.value)
+
+
+def mark(cpu: "CDP1802") -> None:
+    """MARK: save X/P in T and on the R2 stack, then set X to P."""
+    cpu.t.value = (cpu.x.value << 4) | cpu.p.value
+    cpu.bus.write(cpu.r[2].value, cpu.t.value)
+    cpu.x.value = cpu.p.value
+    cpu.r[2].value -= 1
+
+
+def reset_q(cpu: "CDP1802") -> None:
+    """REQ: clear the programmable Q output signal."""
+    cpu.q = False
+
+
+def set_q(cpu: "CDP1802") -> None:
+    """SEQ: assert the programmable Q output signal."""
+    cpu.q = True
+
+
 # One definition can describe an entire family of register instructions.
 INSTRUCTIONS = (
-    Instruction("OR", 0xFF, 0xF1, (bitwise_or,)),
-    Instruction("ORI", 0xFF, 0xF9, (or_immediate,)),
-    Instruction("AND", 0xFF, 0xF2, (bitwise_and,)),
-    Instruction("ANI", 0xFF, 0xFA, (and_immediate,)),
-    Instruction("XOR", 0xFF, 0xF3, (bitwise_xor,)),
-    Instruction("XRI", 0xFF, 0xFB, (xor_immediate,)),
-    Instruction("ADD", 0xFF, 0xF4, (add,)),
-    Instruction("ADI", 0xFF, 0xFC, (add_immediate,)),
-    Instruction("ADC", 0xFF, 0x74, (add_with_carry,)),
-    Instruction("ADCI", 0xFF, 0x7C, (add_immediate_with_carry,)),
-    Instruction("SD", 0xFF, 0xF5, (subtract_d,)),
-    Instruction("SDI", 0xFF, 0xFD, (subtract_d_immediate,)),
-    Instruction("SDB", 0xFF, 0x75, (subtract_d_with_borrow,)),
-    Instruction("SDBI", 0xFF, 0x7D, (subtract_d_immediate_with_borrow,)),
-    Instruction("SM", 0xFF, 0xF7, (subtract_memory,)),
-    Instruction("SMI", 0xFF, 0xFF, (subtract_memory_immediate,)),
-    Instruction("SMB", 0xFF, 0x77, (subtract_memory_with_borrow,)),
-    Instruction("SMBI", 0xFF, 0x7F, (subtract_memory_immediate_with_borrow,)),
-    Instruction("SHR", 0xFF, 0xF6, (shift_right,)),
-    Instruction("SHL", 0xFF, 0xFE, (shift_left,)),
-    Instruction("SHRC", 0xFF, 0x76, (shift_right_with_carry,)),
-    Instruction("SHLC", 0xFF, 0x7E, (shift_left_with_carry,)),
     Instruction("IDL", 0xFF, 0x00, (idle,)),
-    # Split the LDN range so that opcode 00 remains IDL.
     Instruction("LDN", 0xFF, 0x01, (load_via_n,)),
     Instruction("LDN", 0xFE, 0x02, (load_via_n,)),
     Instruction("LDN", 0xFC, 0x04, (load_via_n,)),
     Instruction("LDN", 0xF8, 0x08, (load_via_n,)),
     Instruction("INC", 0xF0, 0x10, (increment,)),
     Instruction("DEC", 0xF0, 0x20, (decrement,)),
-    Instruction("LDA", 0xF0, 0x40, (load_advance,)),
-    Instruction("STR", 0xF0, 0x50, (store,)),
-    Instruction("IRX", 0xFF, 0x60, (increment_x,)),
-    Instruction("OUT", 0xFF, 0x61, (output_port,)),
-    Instruction("OUT", 0xFE, 0x62, (output_port,)),
-    Instruction("OUT", 0xFC, 0x64, (output_port,)),
-    Instruction("INP", 0xFF, 0x69, (input_port,)),
-    Instruction("INP", 0xFE, 0x6A, (input_port,)),
-    Instruction("INP", 0xFC, 0x6C, (input_port,)),
-    Instruction("LDXA", 0xFF, 0x72, (load_x_advance,)),
-    Instruction("STXD", 0xFF, 0x73, (store_x_decrement,)),
-    Instruction("GLO", 0xF0, 0x80, (get_low,)),
-    Instruction("GHI", 0xF0, 0x90, (get_high,)),
-    Instruction("PLO", 0xF0, 0xA0, (put_low,)),
-    Instruction("PHI", 0xF0, 0xB0, (put_high,)),
-    Instruction("LDX", 0xFF, 0xF0, (load_via_x,)),
-    Instruction("LDI", 0xFF, 0xF8, (load_immediate,)),
     Instruction("BR", 0xFF, 0x30, (short_branch,)),
     Instruction("BQ", 0xFF, 0x31, (short_branch,)),
     Instruction("BZ", 0xFF, 0x32, (short_branch,)),
@@ -458,6 +462,35 @@ INSTRUCTIONS = (
     Instruction("BN2", 0xFF, 0x3D, (short_branch,)),
     Instruction("BN3", 0xFF, 0x3E, (short_branch,)),
     Instruction("BN4", 0xFF, 0x3F, (short_branch,)),
+    Instruction("LDA", 0xF0, 0x40, (load_advance,)),
+    Instruction("STR", 0xF0, 0x50, (store,)),
+    Instruction("IRX", 0xFF, 0x60, (increment_x,)),
+    Instruction("OUT", 0xFF, 0x61, (output_port,)),
+    Instruction("OUT", 0xFE, 0x62, (output_port,)),
+    Instruction("OUT", 0xFC, 0x64, (output_port,)),
+    Instruction("INP", 0xFF, 0x69, (input_port,)),
+    Instruction("INP", 0xFE, 0x6A, (input_port,)),
+    Instruction("INP", 0xFC, 0x6C, (input_port,)),
+    Instruction("RET", 0xFF, 0x70, (return_from_interrupt,)),
+    Instruction("DIS", 0xFF, 0x71, (disable_interrupts,)),
+    Instruction("LDXA", 0xFF, 0x72, (load_x_advance,)),
+    Instruction("STXD", 0xFF, 0x73, (store_x_decrement,)),
+    Instruction("ADC", 0xFF, 0x74, (add_with_carry,)),
+    Instruction("SDB", 0xFF, 0x75, (subtract_d_with_borrow,)),
+    Instruction("SHRC", 0xFF, 0x76, (shift_right_with_carry,)),
+    Instruction("SMB", 0xFF, 0x77, (subtract_memory_with_borrow,)),
+    Instruction("SAV", 0xFF, 0x78, (save_selectors,)),
+    Instruction("MARK", 0xFF, 0x79, (mark,)),
+    Instruction("REQ", 0xFF, 0x7A, (reset_q,)),
+    Instruction("SEQ", 0xFF, 0x7B, (set_q,)),
+    Instruction("ADCI", 0xFF, 0x7C, (add_immediate_with_carry,)),
+    Instruction("SDBI", 0xFF, 0x7D, (subtract_d_immediate_with_borrow,)),
+    Instruction("SHLC", 0xFF, 0x7E, (shift_left_with_carry,)),
+    Instruction("SMBI", 0xFF, 0x7F, (subtract_memory_immediate_with_borrow,)),
+    Instruction("GLO", 0xF0, 0x80, (get_low,)),
+    Instruction("GHI", 0xF0, 0x90, (get_high,)),
+    Instruction("PLO", 0xF0, 0xA0, (put_low,)),
+    Instruction("PHI", 0xF0, 0xB0, (put_high,)),
     Instruction("LBR", 0xFF, 0xC0, (long_branch_high, long_branch_low)),
     Instruction("LBQ", 0xFF, 0xC1, (long_branch_high, long_branch_low)),
     Instruction("LBZ", 0xFF, 0xC2, (long_branch_high, long_branch_low)),
@@ -476,6 +509,22 @@ INSTRUCTIONS = (
     Instruction("LSDF", 0xFF, 0xCF, (long_skip_first, long_skip_second)),
     Instruction("SEP", 0xF0, 0xD0, (select_program_counter,)),
     Instruction("SEX", 0xF0, 0xE0, (select_memory_pointer,)),
+    Instruction("LDX", 0xFF, 0xF0, (load_via_x,)),
+    Instruction("OR", 0xFF, 0xF1, (bitwise_or,)),
+    Instruction("AND", 0xFF, 0xF2, (bitwise_and,)),
+    Instruction("XOR", 0xFF, 0xF3, (bitwise_xor,)),
+    Instruction("ADD", 0xFF, 0xF4, (add,)),
+    Instruction("SD", 0xFF, 0xF5, (subtract_d,)),
+    Instruction("SHR", 0xFF, 0xF6, (shift_right,)),
+    Instruction("SM", 0xFF, 0xF7, (subtract_memory,)),
+    Instruction("LDI", 0xFF, 0xF8, (load_immediate,)),
+    Instruction("ORI", 0xFF, 0xF9, (or_immediate,)),
+    Instruction("ANI", 0xFF, 0xFA, (and_immediate,)),
+    Instruction("XRI", 0xFF, 0xFB, (xor_immediate,)),
+    Instruction("ADI", 0xFF, 0xFC, (add_immediate,)),
+    Instruction("SDI", 0xFF, 0xFD, (subtract_d_immediate,)),
+    Instruction("SHL", 0xFF, 0xFE, (shift_left,)),
+    Instruction("SMI", 0xFF, 0xFF, (subtract_memory_immediate,)),
 )
 
 
@@ -485,8 +534,8 @@ def build_instruction_table(
     """Expand opcode patterns into a lookup table indexed by an 8-bit byte.
 
     Reject ambiguous or invalid definitions rather than letting one
-    instruction silently overwrite another. Missing entries remain None
-    until their handlers are implemented.
+    instruction silently overwrite another. The undefined CDP1802 opcode 0x68 remains None; it is not
+    silently interpreted as a later 1805/1806 extension.
     """
     table: list[Instruction | None] = [None] * 256
     for instruction in instructions:
