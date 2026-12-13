@@ -4,7 +4,7 @@ Chippy is a Python 3.10+ CHIP-8 emulation project under active core redevelopmen
 
 ## Current status
 
-The CDP1802, RAM and ROM components, VIP bus and initial machine composition are implemented. The CDP1861 video controller, video-driven interrupts and DMA scheduling, audio and presentation are still pending. There is no runnable graphical emulator yet. The older CHIP-8 profile specifications are provisional and are not used by the hardware machine.
+The CDP1802, RAM and ROM components, and VIP bus are implemented. The generic profile-configured machine, firmware loading, signal connections, CDP1861 video controller, scheduling, audio and presentation are pending. The existing CHIP-8 profile specifications are provisional and need to be adapted to the hardware-based architecture. There is no runnable emulator entry point.
 
 ## Development
 
@@ -12,23 +12,7 @@ Install [uv](https://docs.astral.sh/uv/) and run `uv sync` from the repository r
 
 ### Local firmware
 
-Supply your own lawfully obtained 512-byte VIP monitor and 512-byte CHIP-8 interpreter files. Suggested local paths are `firmware/cosmac_vip/monitor.bin` and `firmware/cosmac_vip/interpreter.bin`. Firmware is not bundled and the firmware directory is ignored by Git. The original system and interpreter are credited to RCA and Joseph Weisbecker; see appendices B and C of the [1978 VIP instruction manual](https://bitsavers.trailing-edge.com/components/rca/cosmac/COSMAC_VIP_Instruction_Manual_1978.pdf).
-
-The machine can be constructed in Python with explicit paths:
-
-```python
-from chip.machine import CosmacVIPMachine
-
-machine = CosmacVIPMachine.from_files(
-    "firmware/cosmac_vip/monitor.bin",
-    "firmware/cosmac_vip/interpreter.bin",
-    "/path/to/game.ch8",
-)
-
-machine.step_cycle()
-```
-
-This is a headless development API, not a complete emulator. Startup and program execution have not yet been verified with the original firmware.
+Supply your own lawfully obtained 512-byte VIP monitor and 512-byte CHIP-8 interpreter files. Suggested local paths are `firmware/cosmac_vip/monitor.bin` and `firmware/cosmac_vip/interpreter.bin`. Firmware is not bundled and the firmware directory is ignored by Git. The original system and interpreter are credited to RCA and Joseph Weisbecker; see the [1978 VIP instruction manual](https://bitsavers.trailing-edge.com/components/rca/cosmac/COSMAC_VIP_Instruction_Manual_1978.pdf).
 
 ## Design and research
 
