@@ -1,9 +1,10 @@
 """Generic, profile-configured machine construction and coordination.
 
-Memory and signal construction are implemented. Bus and processor wiring,
+Memory, signal and bus construction are implemented. Processor wiring,
 peripheral scheduling and reset behaviour are separate development steps.
 """
 
+from chip.bus import Bus, BusDevice
 from chip.memory import RAM, ROM
 from chip.models.profile import Profile
 from chip.signals import Signal
@@ -13,7 +14,7 @@ class Machine:
     """Construct independent hardware state from a profile and memory images."""
 
     def __init__(self, profile: Profile, memory_images: dict[str, bytes]) -> None:
-        """Allocate memory and signals, then preload the supplied memory images."""
+        """Allocate memory, signals and bus, then preload memory images."""
         self.profile = profile
 
         # Retain the original memory images for future full machine restarts.
@@ -28,14 +29,15 @@ class Machine:
         self.ram = self._build_ram()
         self.rom = self._build_rom()
         self.signals = self._build_signals()
+        self.bus = self._build_bus()
         self._initialise_memory()
 
     def _build_ram(self) -> dict[str, RAM]:
         """Allocate independent RAM components using profile capacities."""
         memory: dict[str, RAM] = {}
 
-        for name, size in self.profile.ram.items():
-            memory[name] = RAM(size)
+        for name, config in self.profile.ram.items():
+            memory[name] = RAM(config["size"])
 
         return memory
 
@@ -43,7 +45,8 @@ class Machine:
         """Construct read-only memory from the named memory images."""
         memory: dict[str, ROM] = {}
 
-        for name, size in self.profile.rom.items():
+        for name, config in self.profile.rom.items():
+            size = config["size"]
             if name not in self.memory_images:
                 raise ValueError(f"Missing memory image: {name}")
 
@@ -65,6 +68,20 @@ class Machine:
             signals[name] = Signal(initial)
 
         return signals
+
+    def _build_bus(self) -> Bus:
+        """Connect the existing memory devices using the profile's ranges."""
+        devices: dict[str, tuple[BusDevice, tuple[int, int]]] = {}
+
+        for name, memory in self.ram.items():
+            devices[name] = (memory, self.profile.ram[name]["range"])
+
+        for name, memory in self.rom.items():
+            if name in devices:
+                raise ValueError(f"Duplicate bus device name: {name}")
+            devices[name] = (memory, self.profile.rom[name]["range"])
+
+        return self.profile.bus(devices)
 
     def _initialise_memory(self) -> None:
         """Preload named memory images into physical writable memory.

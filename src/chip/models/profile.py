@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from .memory import MemoryInitialisation
 
 if TYPE_CHECKING:
-    from chip.bus.base import MemoryBus
+    from chip.bus.base import Bus
     from chip.processors.base import Processor
+
+
+class MemoryConfig(TypedDict):
+    """Dictionary shape for physical capacity and inclusive bus range."""
+
+    size: int
+    range: tuple[int, int]
 
 
 @dataclass(frozen=True)
@@ -19,18 +26,18 @@ class Profile:
     The profile holds classes, memory capacities and initial signal values,
     not live component instances. Each Machine will construct its own
     hardware and signals. Treat the configuration dictionaries as read-only.
-    The bus class is responsible for physical address decoding.
+    The profile declares normal address ranges; the bus handles decoding.
     """
 
     name: str
     clock_frequency: int  # Master clock pulses per second.
 
     processor: type[Processor]
-    bus: type[MemoryBus]
+    bus: type[Bus]
 
-    # Physical memory capacities in bytes, keyed by component name.
-    ram: dict[str, int]
-    rom: dict[str, int]
+    # Physical capacities in bytes and CPU-visible address ranges.
+    ram: dict[str, MemoryConfig]
+    rom: dict[str, MemoryConfig]
 
     # Named logical signal lines and their initial assertion states.
     signals: dict[str, bool]

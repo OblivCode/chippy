@@ -9,9 +9,9 @@ def test_vip_profile_hardware_configuration():
     profile = COSMAC_VIP_PROFILE
     assert profile.processor is CDP1802
     assert profile.bus is CosmacVIPBus
-    assert profile.ram == {"main": 4096}
-    assert profile.rom == {"monitor": 512}
-    assert profile.program_memory == "main"
+    assert profile.ram == {"ram": {"size": 4096, "range": (0x0000, 0x7FFF)}}
+    assert profile.rom == {"monitor": {"size": 512, "range": (0x8000, 0xFFFF)}}
+    assert profile.program_memory == "ram"
     assert profile.program_load_address == 0x0200
     assert profile.signals == dict.fromkeys(
         ("interrupt", "dma_in", "dma_out", "ef1", "ef2", "ef3", "ef4", "q"),
@@ -24,7 +24,7 @@ def test_vip_profile_initialisation_fits_memory():
     for block in profile.memory_initialisations:
         assert block.address >= 0
         assert block.size > 0
-        assert block.address + block.size <= profile.ram[block.target]
+        assert block.address + block.size <= profile.ram[block.target]["size"]
     assert profile.memory_initialisations[0].source == "interpreter"
     assert profile.memory_initialisations[0].address == 0
     assert profile.memory_initialisations[0].size == 512

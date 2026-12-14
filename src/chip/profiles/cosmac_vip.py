@@ -20,12 +20,19 @@ COSMAC_VIP_PROFILE = Profile(
     processor=CDP1802,
     bus=CosmacVIPBus,
 
-    # The bus handles the CPU address map, mirroring and boot ROM overlay.
+    # Normal CPU-visible ranges are larger than the physical memory.
+    # The VIP bus implements mirroring and the startup ROM overlay.
     ram={
-        "main": 4096,
+        "ram": {
+            "size": 4096,
+            "range": (0x0000, 0x7FFF),
+        },
     },
     rom={
-        "monitor": 512,
+        "monitor": {
+            "size": 512,
+            "range": (0x8000, 0xFFFF),
+        },
     },
 
     # Logical assertion states: INT, DMA and EF inputs are active low.
@@ -46,11 +53,11 @@ COSMAC_VIP_PROFILE = Profile(
     peripherals={},
 
     # Preloading replaces manual keypad or cassette entry for now.
-    program_memory="main",
+    program_memory="ram",
     program_load_address=0x0200,
     memory_initialisations=(
         MemoryInitialisation(
-            target="main",
+            target="ram",
             address=0x0000,
             source="interpreter",
             size=512,
