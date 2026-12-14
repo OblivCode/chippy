@@ -1,9 +1,14 @@
+"""Memory layout and initialization specifications."""
+
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class MemoryRegion:
-    """Allocated address range and its runtime write permission."""
+    """Legacy allocated address range and its runtime write permission.
+
+    Physical hardware profiles now leave address decoding to their bus.
+    """
 
     address: int
     size: int
@@ -12,7 +17,13 @@ class MemoryRegion:
 
 @dataclass(frozen=True)
 class MemoryInitialisation:
-    """Bytes loaded at an absolute address during machine construction."""
+    """Load externally supplied bytes into a physical RAM component.
 
+    The address is local to the named RAM component, not a CPU bus
+    address. This allows loading before the startup ROM overlay releases.
+    """
+
+    target: str
     address: int
-    data: bytes
+    source: str
+    size: int

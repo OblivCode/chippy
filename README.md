@@ -4,7 +4,7 @@ Chippy is a Python 3.10+ CHIP-8 emulation project under active core redevelopmen
 
 ## Current status
 
-The CDP1802, RAM and ROM components, and VIP bus are implemented. The generic profile-configured machine, firmware loading, signal connections, CDP1861 video controller, scheduling, audio and presentation are pending. The existing CHIP-8 profile specifications are provisional and need to be adapted to the hardware-based architecture. There is no runnable emulator entry point.
+The CDP1802, RAM and ROM components, VIP bus, shared CPU signal lines and hardware-based VIP profile are implemented. The generic profile-configured machine, firmware loading, peripheral signal wiring, CDP1861 video controller, scheduling, audio and presentation are pending. There is no runnable emulator entry point.
 
 ## Development
 

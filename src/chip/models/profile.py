@@ -1,29 +1,47 @@
-from dataclasses import dataclass
+"""Configuration for constructing a hardware-based emulated machine."""
 
-from .instruction_set import InstructionSet
-from .memory import MemoryRegion, MemoryInitialisation
-from .register import Register
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from .memory import MemoryInitialisation
+
+if TYPE_CHECKING:
+    from chip.bus.base import MemoryBus
+    from chip.processors.base import Processor
+
 
 @dataclass(frozen=True)
 class Profile:
-    """Immutable specifications defining a target machine."""
+    """Describe a machine's hardware and program-loading configuration.
+
+    The profile holds classes, memory capacities and initial signal values,
+    not live component instances. Each Machine will construct its own
+    hardware and signals. Treat the configuration dictionaries as read-only.
+    The bus class is responsible for physical address decoding.
+    """
 
     name: str
-    instruction_set: InstructionSet
-    timer_frequency_hz: float
-    display_refresh_rate_hz: float
+    clock_frequency: int  # Master clock pulses per second.
 
-    registers: tuple[Register, ...]
+    processor: type[Processor]
+    bus: type[MemoryBus]
 
+    # Physical memory capacities in bytes, keyed by component name.
+    ram: dict[str, int]
+    rom: dict[str, int]
+
+    # Named logical signal lines and their initial assertion states.
+    signals: dict[str, bool]
+
+    # Hardware types, not instances. Wiring and scheduling are separate.
+    controllers: dict[str, type]
+    peripherals: dict[str, type]
+
+    # Program-loading policy, expressed as a local RAM offset.
+    program_memory: str
     program_load_address: int
-    entry_point_address: int
 
-    memory_regions: tuple[MemoryRegion, ...]
-    memory_initialisations: tuple[MemoryInitialisation, ...]
-
-    keypads: tuple[int, ...]
-    # Keys per keypad: (16,) is one keypad; (8, 8) is two eight-key keypads.
-
-    display_resolution: tuple[int, int]
-    display_bit_depth: int
-    display_plane_count: int
+    # Firmware to preload into writable RAM before running the machine.
+    memory_initialisations: tuple[MemoryInitialisation, ...] = ()
