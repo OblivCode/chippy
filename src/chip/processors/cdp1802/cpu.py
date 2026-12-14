@@ -14,6 +14,7 @@ from enum import Enum, auto
 from chip.bus.cdp1802 import CDP1802Bus
 from chip.models.integers import UInt4, UInt8, UInt16
 from chip.processors.base import Processor
+from chip.signals import Signal
 
 from .instructions import Instruction, OPCODE_TABLE
 
@@ -40,9 +41,17 @@ class Mode(Enum):
 class CDP1802(Processor):
     """Reusable CDP1802 CPU, independent of any particular machine."""
 
-    def __init__(self, bus: CDP1802Bus) -> None:
-        """Connect the CPU to a memory bus and initialize its internal state."""
+    def __init__(self, bus: CDP1802Bus, signals: dict[str, Signal]) -> None:
+        """Connect the CPU to its bus and shared logical signal lines.
+
+        The caller creates the signals and wires them to other hardware.
+        Keep references to the required lines, not copies of their states.
+        """
         self.bus = bus
+        self._signals: dict[str, Signal] = {}
+        for name in ("interrupt", "dma_in", "dma_out", "ef1", "ef2", "ef3", "ef4", "q"):
+            self._signals[name] = signals[name]
+
         # The CPU owns its registers. Unspecified power-on values start
         # at zero for reproducibility, not because hardware reset clears them.
         self.r = tuple(UInt16() for _ in range(16))
@@ -77,12 +86,8 @@ class CDP1802(Processor):
         self.mode = Mode.RUN
         self._stage_index = 0
 
-        # Logical external signal levels (True means asserted).
-        # EF pins are active low; True means the external flag is asserted.
-        self._external_flags = [False] * 4
-        self._interrupt_requested = False
-        self._dma_in_requested = False
-        self._dma_out_requested = False
+        # DMA request lines are separate from the transferred data byte.
+        # Data transfer remains cycle-based until peripheral wiring is added.
         self._dma_input = 0
 
         # Output is available only after a DMA-output cycle.
@@ -100,6 +105,16 @@ class CDP1802(Processor):
     def program_counter(self) -> int:
         """R(P) is the active program counter, not a separate register."""
         return self.r[self.p.value].value
+
+    @property
+    def q(self) -> bool:
+        """Read the state of the CPU's programmable Q output."""
+        return self._signals["q"].read()
+
+    @q.setter
+    def q(self, state: bool) -> None:
+        """Drive Q when an instruction or CPU reset changes the output."""
+        self._signals["q"].write(state)
 
     def reset(self) -> None:
         """Begin reset, then initialize X, P and R0 on the next cycle.
@@ -150,31 +165,34 @@ class CDP1802(Processor):
             self.mode = mode
 
     def set_external_flag(self, number: int, asserted: bool) -> None:
-        """Set EF1 through EF4 (True represents a low physical pin)."""
+        """Drive an EF input for manual use; True represents a low pin.
+
+        Connected peripherals can instead drive the same shared signal.
+        """
         if not 1 <= number <= 4:
             raise ValueError("External flag number must be 1 through 4")
-        self._external_flags[number - 1] = asserted
+        self._signals[f"ef{number}"].write(asserted)
 
     def external_flag(self, number: int) -> bool:
         """Return the logical value of an external flag."""
         if not 1 <= number <= 4:
             raise ValueError("External flag number must be 1 through 4")
-        return self._external_flags[number - 1]
+        return self._signals[f"ef{number}"].read()
 
     def set_interrupt(self, asserted: bool) -> None:
         """Set the logical interrupt request level."""
-        self._interrupt_requested = asserted
+        self._signals["interrupt"].write(asserted)
 
     def set_dma_in(self, asserted: bool, value: int = 0) -> None:
         """Set DMA input request and the byte currently offered by hardware."""
         if not 0 <= value <= 0xFF:
             raise ValueError("DMA input must be an 8-bit byte")
-        self._dma_in_requested = asserted
         self._dma_input = value
+        self._signals["dma_in"].write(asserted)
 
     def set_dma_out(self, asserted: bool) -> None:
         """Set the logical DMA output request level."""
-        self._dma_out_requested = asserted
+        self._signals["dma_out"].write(asserted)
 
     def step_cycle(self) -> None:
         """Advance the virtual clock by one cycle-sized interval.
@@ -199,7 +217,7 @@ class CDP1802(Processor):
 
         if self.mode is Mode.LOAD:
             # Front-panel loading accepts successive bytes without running code.
-            if self._dma_in_requested:
+            if self._signals["dma_in"].read():
                 self.phase = Phase.DMA
                 self._dma_in()
             else:
@@ -210,17 +228,17 @@ class CDP1802(Processor):
         if self._executing:
             self.phase = Phase.EXECUTE
             self._execute()
-        elif self._dma_in_requested:
+        elif self._signals["dma_in"].read():
             self.phase = Phase.DMA
             self._dma_in()
             self.idle = False
             self._interrupt_eligible = True
-        elif self._dma_out_requested:
+        elif self._signals["dma_out"].read():
             self.phase = Phase.DMA
             self._dma_out()
             self.idle = False
             self._interrupt_eligible = True
-        elif self._interrupt_eligible and self.ie and self._interrupt_requested:
+        elif self._interrupt_eligible and self.ie and self._signals["interrupt"].read():
             self.phase = Phase.INTERRUPT
             self._acknowledge_interrupt()
             self.idle = False
