@@ -10,19 +10,19 @@ from chip.signals import Signal
 
 
 class Machine:
-    """Construct independent hardware state from a profile and firmware."""
+    """Construct independent hardware state from a profile and memory images."""
 
-    def __init__(self, profile: Profile, firmware: dict[str, bytes]) -> None:
-        """Allocate memory and signals, then preload the supplied firmware."""
+    def __init__(self, profile: Profile, memory_images: dict[str, bytes]) -> None:
+        """Allocate memory and signals, then preload the supplied memory images."""
         self.profile = profile
 
-        # Retain the original firmware for future full machine restarts.
+        # Retain the original memory images for future full machine restarts.
         # Copy mutable byte buffers so external changes cannot alter it.
-        self.firmware: dict[str, bytes] = {}
-        for name, data in firmware.items():
+        self.memory_images: dict[str, bytes] = {}
+        for name, data in memory_images.items():
             if not isinstance(data, (bytes, bytearray, memoryview)):
-                raise TypeError(f"Firmware '{name}' must be bytes-like")
-            self.firmware[name] = bytes(data)
+                raise TypeError(f"Memory image '{name}' must be bytes-like")
+            self.memory_images[name] = bytes(data)
 
         self.clock_cycles = 0
         self.ram = self._build_ram()
@@ -40,17 +40,17 @@ class Machine:
         return memory
 
     def _build_rom(self) -> dict[str, ROM]:
-        """Construct read-only memory from the named firmware images."""
+        """Construct read-only memory from the named memory images."""
         memory: dict[str, ROM] = {}
 
         for name, size in self.profile.rom.items():
-            if name not in self.firmware:
-                raise ValueError(f"Missing firmware: {name}")
+            if name not in self.memory_images:
+                raise ValueError(f"Missing memory image: {name}")
 
-            data = self.firmware[name]
+            data = self.memory_images[name]
             if len(data) != size:
                 raise ValueError(
-                    f"Firmware '{name}' requires {size} bytes, got {len(data)}"
+                    f"Memory image '{name}' requires {size} bytes, got {len(data)}"
                 )
 
             memory[name] = ROM(data)
@@ -67,20 +67,20 @@ class Machine:
         return signals
 
     def _initialise_memory(self) -> None:
-        """Preload named firmware images into physical writable memory.
+        """Preload named memory images into physical writable memory.
 
         Addresses are local to each RAM component. Loading directly into
         RAM avoids any startup ROM overlay or other bus address mapping.
         Validate all blocks before writing any of them.
         """
         for block in self.profile.memory_initialisations:
-            if block.source not in self.firmware:
-                raise ValueError(f"Missing firmware: {block.source}")
+            if block.source not in self.memory_images:
+                raise ValueError(f"Missing memory image: {block.source}")
 
-            data = self.firmware[block.source]
+            data = self.memory_images[block.source]
             if len(data) != block.size:
                 raise ValueError(
-                    f"Firmware '{block.source}' requires {block.size} bytes, "
+                    f"Memory image '{block.source}' requires {block.size} bytes, "
                     f"got {len(data)}"
                 )
 
@@ -91,11 +91,11 @@ class Machine:
                 0 <= block.address <= self.ram[block.target].size - block.size
             ):
                 raise ValueError(
-                    f"Firmware '{block.source}' does not fit RAM '{block.target}'"
+                    f"Memory image '{block.source}' does not fit RAM '{block.target}'"
                 )
 
         for block in self.profile.memory_initialisations:
             self.ram[block.target].load(
                 block.address,
-                self.firmware[block.source],
+                self.memory_images[block.source],
             )

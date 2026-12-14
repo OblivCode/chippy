@@ -43,5 +43,5 @@ class Profile:
     program_memory: str
     program_load_address: int
 
-    # Firmware to preload into writable RAM before running the machine.
+    # Memory images to preload into writable RAM before running the machine.
     memory_initialisations: tuple[MemoryInitialisation, ...] = ()
