@@ -6,8 +6,8 @@ from operator import index
 class ROM:
     """Store immutable firmware bytes at local addresses starting from zero.
 
-    The bus decides where these bytes appear in the CPU address space and
-    what happens when the CPU attempts to write to a ROM-mapped address.
+    The bus decides where these bytes appear in the CPU address space.
+    Writes to a selected ROM have no effect on its contents.
     """
 
     def __init__(self, data: bytes) -> None:
@@ -29,3 +29,7 @@ class ROM:
         if not 0 <= address < self.size:
             raise IndexError("ROM address out of range")
         return self._data[address]
+
+    def write(self, address: int, value: int) -> None:
+        """Ignore writes to read-only memory."""
+        pass

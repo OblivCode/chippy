@@ -13,10 +13,11 @@ External expansion hardware, cassette signals and video timing are deferred.
 
 from operator import index
 
-from chip.memory import RAM, ROM
+from .base import Bus
+from .device import BusDevice
 
 
-class CosmacVIPBus:
+class CosmacVIPBus(Bus):
     """Connect the CDP1802 to the VIP's RAM, ROM and I/O circuitry.
 
     The memory components use local addresses. The bus reproduces the
@@ -24,15 +25,19 @@ class CosmacVIPBus:
     It satisfies CDP1802Bus structurally; it does not own the CPU clock.
     """
 
-    def __init__(self, ram: RAM, rom: ROM) -> None:
-        """Connect existing 4 KB RAM and 512-byte monitor ROM components."""
-        if ram.size != 4096:
-            raise ValueError("This VIP configuration requires 4096 bytes of RAM")
-        if rom.size != 512:
-            raise ValueError("The VIP monitor ROM must contain 512 bytes")
-
-        self.ram = ram
-        self.rom = rom
+    def __init__(
+        self, devices: dict[str, tuple[BusDevice, tuple[int, int]]]
+    ) -> None:
+        """Connect the VIP's named physical memory devices."""
+        super().__init__(devices)
+        # The VIP board requires these particular memory capacities.
+        # Other mapped devices need only the BusDevice protocol.
+        for name, size in (("ram", 4096), ("monitor", 512)):
+            if name not in self.devices:
+                raise ValueError(f"Missing VIP bus device: {name}")
+            device, _ = self.devices[name]
+            if getattr(device, "size", None) != size:
+                raise ValueError(f"VIP device '{name}' requires {size} bytes")
 
         # The optional parallel input has no external device connected.
         self.parallel_input = 0xFF
@@ -65,37 +70,37 @@ class CosmacVIPBus:
             raise ValueError("I/O port must be in the range 1 through 7")
         return port
 
-    def _rom_selected(self, address: int) -> bool:
-        """Return whether the ROM chip-select signal is active.
+    def _resolve_address(self, address: int) -> tuple[BusDevice, int]:
+        """Apply the reset overlay and the VIP's partial address decoding.
 
-        At startup the latch forces ROM selection. Once released, address
-        bit A15 selects ROM when high and RAM when low.
-        """
-        return self.rom_overlay or bool(address & 0x8000)
-
-    def read(self, address: int) -> int:
-        """Read the physical byte selected by the CPU's address.
-
-        ROM decodes nine local address bits; RAM decodes twelve. The
-        remaining bits cause mirrors of the same physical storage.
+        During startup the monitor ROM is selected regardless of the
+        CPU address. Afterwards the configured ranges select devices.
+        The on-board RAM and ROM decode twelve and nine local bits,
+        respectively; additional address bits mirror physical storage.
         """
         address = self._address(address)
-        if self._rom_selected(address):
-            return self.rom.read(address & 0x01FF)
-        return self.ram.read(address & 0x0FFF)
+        monitor, _ = self.devices["monitor"]
+        if self.rom_overlay:
+            return monitor, address & 0x01FF
+
+        device, offset = super()._resolve_address(address)
+        if device is monitor:
+            offset &= 0x01FF
+        elif device is self.devices["ram"][0]:
+            offset &= 0x0FFF
+
+        return device, offset
 
     def write(self, address: int, value: int) -> None:
-        """Write through to RAM only when the RAM chips are selected.
+        """Validate an eight-bit transfer, then route it to the selected device.
 
-        ROM selection inhibits the RAM chips, so writes to ROM or to
-        overlay-hidden RAM have no effect on either memory component.
+        With the startup overlay active, writes reach the monitor ROM,
+        which ignores them. Overlay-hidden RAM is not selected.
         """
-        address = self._address(address)
         value = index(value)
         if not 0 <= value <= 0xFF:
             raise ValueError("Bus data must be an eight-bit byte")
-        if not self._rom_selected(address):
-            self.ram.write(address & 0x0FFF, value)
+        super().write(address, value)
 
     def _release_overlay(self, port: int) -> None:
         """Release the startup latch whenever I/O asserts the N2 line.
